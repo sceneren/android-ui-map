@@ -8,9 +8,10 @@ A custom Antigravity plugin (and standalone Python toolkit) that analyzes Androi
 
 ## 核心特性 / Features
 
-- **真实界面预览（严格 9:16 竖屏比例）**
-  - 自动发现 `@Preview` 及自定义多预览注解（如 `@AppPreview`），通过 `android-cli studio render-compose-preview` 连接运行中的 Android Studio 批量渲染高清 Compose 预览图
-  - 支持 `--auto-scan` 自动匹配项目已有的 Roborazzi / Paparazzi 快照、`--screenshots-dir` 导入本地截图目录、以及 `--adb-current` / `--adb-node` 实时抓取真机/模拟器画面
+- **真实界面预览（严格 9:16 竖屏比例，Compose + 传统 XML View 全覆盖）**
+  - **Jetpack Compose**：自动发现 `@Preview` 及自定义多预览注解（如 `@AppPreview`），通过 `android-cli studio render-compose-preview` 连接运行中的 Android Studio 批量渲染高清 Compose 预览图
+  - **传统 XML View**：内置纯 Python 零编译渲染器 `render_xml_layout.py`，直接解析 `res/layout/*.xml`、`strings.xml`、`colors.xml`、`dimens.xml`、`@drawable`/`@mipmap` 真实图片与 `<shape>` 背景，秒级渲染 9:16 高保真界面预览（自动优选主布局，支持 `ConstraintLayout` / `LinearLayout` / `RelativeLayout` / `FrameLayout` / `<include>` / `Dialog` / `BottomSheet`）
+  - 同时支持 `--auto-scan` 匹配 Roborazzi / Paparazzi 快照、`--screenshots-dir` 导入本地截图目录、以及 `--adb-current` / `--adb-node` 实时抓图
   - 所有预览图默认按 **9:16（手机 16:9 竖屏）** 标准化裁剪/适配，并压缩为内嵌 WebP，单文件体积小且清晰锐利
 - **聚焦真实页面与弹窗，不混入局部子组件**
   - 默认保留 **所有有路由的界面 + 全部 Dialog / BottomSheet**（同时兼容路由弹窗和状态触发弹窗），自动剔除未注册路由的局部 UI 子组件与空壳 Activity（需要全量扫描时可传 `--include-unrouted`）
@@ -60,12 +61,13 @@ agy --agent android-ui-mapper
 python skills/android-ui-map/scripts/scan_android.py "<PROJECT_ROOT>" \
   -o "<PROJECT_ROOT>/ui-map/graph.json"
 
-# 2. 渲染/采集 9:16 真实界面预览
+# 2. 渲染/采集 9:16 真实界面预览（自动同时支持 Compose @Preview 与传统 XML View 布局渲染）
 python skills/android-ui-map/scripts/capture_screens.py "<PROJECT_ROOT>" \
   --graph "<PROJECT_ROOT>/ui-map/graph.json" \
   --out-dir "<PROJECT_ROOT>/ui-map/screenshots" \
   --auto-scan \
   --render-compose-previews \
+  --render-xml-layouts \
   --aspect-ratio 9:16
 
 # 3. 生成单文件离线交互 HTML（默认输出到 <PROJECT_ROOT>/ui-map/android-ui-map.html）
@@ -91,7 +93,8 @@ android-ui-map/
     │   └── orca-bot-setup.md                   # Orca 独立 Bot 助手配置模板
     └── scripts/
         ├── scan_android.py                     # 静态代码与路由/类依赖扫描器
-        ├── capture_screens.py                  # 截图采集与 Android Studio 预览渲染器
+        ├── capture_screens.py                  # 截图采集与 Compose/XML 预览渲染入口
+        ├── render_xml_layout.py                # 纯 Python 零编译 9:16 XML 布局视觉渲染器
         └── build_html.py                       # 零 CDN 单文件交互式 HTML 生成器
 ```
 

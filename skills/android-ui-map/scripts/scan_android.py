@@ -520,9 +520,9 @@ def classify_type(name: str, supers: str, manifest_acts: Dict[str, Any]) -> Tupl
         r"\b(AppCompatActivity|ComponentActivity|FragmentActivity|BaseActivity|Activity)\b", sup
     ) or name.endswith("Activity"):
         return ("screen", "activity")
-    if re.search(r"\bBottomSheetDialogFragment\b", sup) or name.endswith(("BottomSheet", "BottomSheetDialog")):
+    if re.search(r"\b(BottomSheetDialogFragment|BottomSheetDialog|BaseBottomSheet)\b", sup) or name.endswith(("BottomSheet", "BottomSheetDialog")):
         return ("screen", "bottom_sheet")
-    if re.search(r"\bDialogFragment\b", sup) or name.endswith("DialogFragment"):
+    if re.search(r"\b(DialogFragment|BaseDialog|SuperDialog|AlertDialog|Dialog)\b", sup) or name.endswith(("DialogFragment", "Dialog")):
         return ("screen", "dialog")
     if re.search(r"\b(Fragment|BaseFragment|PreferenceFragmentCompat)\b", sup) or name.endswith("Fragment"):
         return ("screen", "fragment")
@@ -1097,8 +1097,11 @@ def scan_project(
             base_line = line_number_at(clean, st_off) - 1
 
             if src_node["kind"] == "screen":
-                # 1) Intent / startActivity
-                for m in re.finditer(r"\b([A-Z][A-Za-z0-9_]*Activity)(?:::class(?:\.java)?|\.class)\b", scope_txt):
+                # 1) Intent / startActivity / TargetActivity.createIntent|start|launch|open
+                for m in re.finditer(
+                    r"\b([A-Z][A-Za-z0-9_]*Activity)(?:::class(?:\.java)?|\.class|\s*\.\s*(?:createIntent|newIntent|start|startActivity|launch|open|go|navigate)\s*\()",
+                    scope_txt,
+                ):
                     target = m.group(1)
                     dst_id = resolve_node_id(target, mod["name"], "screen")
                     ln = base_line + line_number_at(scope_txt, m.start())

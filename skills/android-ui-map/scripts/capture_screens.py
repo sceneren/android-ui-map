@@ -363,6 +363,121 @@ def render_compose_previews(
     return rendered
 
 
+def pick_primary_layout(node: Dict[str, Any]) -> str:
+    """Choose the primary screen layout over list item / empty-state layouts."""
+    layouts = node.get("layouts") or []
+    if len(layouts) <= 1:
+        return layouts[0] if layouts else ""
+    stype = node.get("screenType", "")
+    norm_screen = normalize_token(node.get("name", ""))
+
+    def score(lname: str) -> int:
+        low = lname.lower()
+        sc = 0
+        # Penalize list item / empty / partial helper layouts heavily
+        if low.startswith(("item_", "rv_", "empty_", "layout_rv_", "view_", "include_", "header_", "footer_")) or "_item_" in low or low.endswith(("_item", "_empty")):
+            sc -= 80
+        # Reward prefix matching screen type
+        if stype == "activity" and low.startswith(("activity_", "act_")):
+            sc += 50
+        elif stype == "fragment" and low.startswith(("fragment_", "frag_", "fg_")):
+            sc += 50
+        elif stype in ("dialog", "bottom_sheet") and low.startswith(("dialog_", "dg_", "bottom_sheet_", "sheet_", "bs_", "popup_")):
+            sc += 50
+        # Reward name similarity with the screen class name
+        norm_l = re.sub(r"^(activity|act|fragment|frag|fg|dialog|dg|bottom_sheet|sheet|popup)_", "", low)
+        norm_l = re.sub(r"[^a-z0-9]+", "", norm_l)
+        if norm_l and norm_screen:
+            if norm_l == norm_screen:
+                sc += 60
+            elif norm_l in norm_screen or norm_screen in norm_l:
+                sc += 30
+        return sc
+
+    return max(layouts, key=score)
+
+
+def render_xml_layouts(
+    project_root: Path,
+    graph: Dict[str, Any],
+    graph_dir: Path,
+    out_dir: Path,
+    overwrite: bool = False,
+    aspect_ratio: str = "9:16",
+    include_unrouted: bool = False,
+) -> int:
+    """Render 9:16 visual wireframe previews for traditional XML View screens using render_xml_layout.py."""
+    try:
+        script_dir = Path(__file__).resolve().parent
+        if str(script_dir) not in sys.path:
+            sys.path.insert(0, str(script_dir))
+        from render_xml_layout import ResourceIndex, XmlCanvasRenderer
+    except Exception as exc:
+        print(f"WARN: XML layout renderer unavailable: {exc}", file=sys.stderr)
+        return 0
+
+    candidates = [
+        n
+        for n in graph["nodes"]
+        if n["kind"] == "screen"
+        and n.get("layouts")
+        and (overwrite or not n.get("screenshot"))
+        and (
+            include_unrouted
+            or n.get("hasRoute", True)
+            or bool(n.get("route"))
+            or n.get("screenType") in ("activity", "fragment", "dialog", "bottom_sheet")
+        )
+    ]
+    if not candidates:
+        return 0
+
+    print(f"Rendering XML layout previews for {len(candidates)} traditional View screens...")
+    res = ResourceIndex(project_root)
+    renderer = XmlCanvasRenderer(res)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rendered = 0
+
+    for node in candidates:
+        dest_png = out_dir / f"{node['name']}.png"
+        layout_name = pick_primary_layout(node)
+        if not layout_name:
+            continue
+        if dest_png.exists() and dest_png.stat().st_size > 200 and not overwrite:
+            normalize_image_aspect_ratio(dest_png, aspect_ratio)
+            try:
+                rel = dest_png.resolve().relative_to(graph_dir.resolve()).as_posix()
+            except ValueError:
+                rel = dest_png.resolve().as_posix()
+            node["screenshot"] = rel
+            node["screenshotSource"] = "xml-layout"
+            rendered += 1
+            continue
+
+        try:
+            ok = renderer.render_layout(
+                layout_name=layout_name,
+                output_png=dest_png,
+                screen_type=node.get("screenType", "activity"),
+                screen_title=node.get("displayName") or node["name"],
+            )
+        except Exception as exc:
+            print(f"  [xml-skip] {node['name']} ({layout_name}.xml): {exc}", file=sys.stderr)
+            ok = False
+
+        if ok:
+            normalize_image_aspect_ratio(dest_png, aspect_ratio)
+            try:
+                rel = dest_png.resolve().relative_to(graph_dir.resolve()).as_posix()
+            except ValueError:
+                rel = dest_png.resolve().as_posix()
+            node["screenshot"] = rel
+            node["screenshotSource"] = "xml-layout"
+            rendered += 1
+            print(f"  [xml-preview] {node['name']} <- {layout_name}.xml")
+    return rendered
+
+
 def run_adb_capture(adb_exe: str, dest: Path, serial: Optional[str] = None) -> bool:
     cmd = [adb_exe]
     if serial:
@@ -411,7 +526,9 @@ def main() -> int:
     parser.add_argument("--out-dir", help="Directory to store collected screenshots (default: <graph_dir>/screenshots)")
     parser.add_argument("--auto-scan", action="store_true", help="Scan project for Roborazzi/Paparazzi/snapshot PNGs")
     parser.add_argument("--screenshots-dir", help="Import and fuzzy-match images from a custom folder")
-    parser.add_argument("--render-compose-previews", action="store_true", help="Render @Preview/@AppPreview via Android Studio CLI")
+    parser.add_argument("--render-compose-previews", action="store_true", help="Render @Preview/@AppPreview via Android Studio CLI (also auto-renders XML layouts unless --no-xml-previews)")
+    parser.add_argument("--render-xml-layouts", action="store_true", help="Render 9:16 visual previews from res/layout/*.xml for traditional XML View screens")
+    parser.add_argument("--no-xml-previews", action="store_true", help="Disable automatic XML layout preview rendering")
     parser.add_argument("--main-screens-only", action="store_true", help="Only render main screens (skip dialogs/sheets)")
     parser.add_argument("--limit", type=int, default=0, help="Max previews to render in one run (0 = all)")
     parser.add_argument("--adb-current", action="store_true", help="Capture current adb screen and match resumed Activity")
@@ -458,6 +575,17 @@ def main() -> int:
             overwrite=args.overwrite,
             main_screens_only=args.main_screens_only,
             limit=args.limit,
+            aspect_ratio=args.aspect_ratio,
+            include_unrouted=args.include_unrouted,
+        )
+
+    if (args.render_xml_layouts or args.render_compose_previews) and not args.no_xml_previews:
+        total_added += render_xml_layouts(
+            project_root=project_root,
+            graph=graph,
+            graph_dir=graph_dir,
+            out_dir=out_dir,
+            overwrite=args.overwrite,
             aspect_ratio=args.aspect_ratio,
             include_unrouted=args.include_unrouted,
         )

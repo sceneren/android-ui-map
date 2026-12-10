@@ -16,7 +16,8 @@ Generate a self-contained, offline-capable interactive HTML webpage showing an A
 
 Scripts live alongside this skill in `./scripts/`:
 - [scan_android.py](./scripts/scan_android.py) — Static analyzer (`Kotlin`, `Java`, `AndroidManifest.xml`, `res/navigation/*.xml`, `res/layout/*.xml`) -> `graph.json`
-- [capture_screens.py](./scripts/capture_screens.py) — Screenshot collector & matcher (Roborazzi/Paparazzi, custom folder, `android preview render`, live `adb`) -> updates `graph.json`
+- [capture_screens.py](./scripts/capture_screens.py) — Screenshot collector & renderer (Roborazzi/Paparazzi, custom folder, Compose `@Preview` via Android Studio, zero-compile XML layout preview rendering via `render_xml_layout.py`, live `adb`) -> updates `graph.json`
+- [render_xml_layout.py](./scripts/render_xml_layout.py) — Pure-Python 9:16 Android XML layout visual renderer (`res/layout/*.xml` + `strings/colors/dimens/drawables/mipmaps`)
 - [build_html.py](./scripts/build_html.py) — Standalone interactive HTML builder (zero CDN dependency, embeds screenshots as Base64 data URIs)
 
 Schema reference: [references/schema.md](./references/schema.md)
@@ -69,16 +70,18 @@ See [references/schema.md](./references/schema.md) for the exact JSON structure.
 
 Run screenshot acquisition in priority order from lowest friction to highest fidelity:
 
-1. **Auto-scan existing snapshots + render Compose `@Preview` / `@AppPreview` via Android Studio (RECOMMENDED DEFAULT)**:
+1. **Auto-scan existing snapshots + render Compose `@Preview` / `@AppPreview` + render traditional XML layouts (RECOMMENDED DEFAULT)**:
    ```bash
    python "<SKILL_DIR>/scripts/capture_screens.py" "<PROJECT_ROOT>" \
      --graph "<PROJECT_ROOT>/ui-map/graph.json" \
      --out-dir "<PROJECT_ROOT>/ui-map/screenshots" \
      --auto-scan \
      --render-compose-previews \
+     --render-xml-layouts \
      --aspect-ratio 9:16
    ```
    - Renders/binds screenshots for **routed screens + all Dialogs & BottomSheets** by default (excludes unrouted local sub-components; pass `--include-unrouted` to override).
+   - `--render-xml-layouts` (also auto-enabled with `--render-compose-previews` unless `--no-xml-previews` is passed) uses pure-Python [render_xml_layout.py](./scripts/render_xml_layout.py) to render 9:16 high-fidelity visual previews directly from `res/layout/*.xml` + `strings.xml` + `colors.xml` + `@drawable`/`@mipmap` assets with zero Gradle build or device required, automatically selecting each screen's primary layout over `item_*` layouts.
    - `--aspect-ratio 9:16` (default) normalizes every preview image to exact **9:16 portrait (16:9 vertical phone screen ratio)** — top-cropping tall scrollable previews to the first-screen viewport and cleanly framing shorter dialogs (pass `--aspect-ratio original` to disable).
    - `--auto-scan` finds and fuzzy-matches PNGs from Roborazzi, Paparazzi, snapshot folders, or `--screenshots-dir <path>` while skipping Gradle `build/` intermediates and `ui-map/`.
    - `--render-compose-previews` automatically detects `android-cli` (`~/.android/bin/android-cli.exe` or `PATH`) and connects to the running Android Studio instance (`android-cli studio check`) to render every `@Preview` / custom MultiPreview (such as `@AppPreview`) directly to crisp PNGs. Already-rendered screenshots in `--out-dir` are reused as cache unless `--overwrite` is passed.
