@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """
-Screenshot collector & renderer for android-ui-map.
-Supports:
-  1. --auto-scan: discovers Roborazzi / Paparazzi / snapshot PNGs inside the Android repo
-  2. --screenshots-dir <dir>: imports and fuzzy-matches PNG/JPG/WebP files from any folder
-  3. --render-compose-previews: renders Compose @Preview / custom MultiPreview (@AppPreview, etc.)
-     via Android CLI + running Android Studio (`android-cli studio render-compose-preview`)
-  4. --adb-current: captures live screen via adb and matches it to the resumed Activity
-  5. --adb-node <node_id>: captures live screen via adb and binds it to a specific node id
+Screenshot collector & renderer for android-ui-map (v2.0).
+
+Preview strategy:
+  - Existing snapshots: --auto-scan / --screenshots-dir
+  - Jetpack Compose: --render-compose-previews (Android Studio CLI `render-compose-preview`)
+  - Traditional XML View (--capture-xml-auto, or auto-triggered with --render-compose-previews):
+      1. Option A (Primary): Online ADB real device / emulator automatic capture (`adb_capture.py`)
+         - 100% real-device fidelity, zero code modification
+      2. Option C (Fallback when no device/emulator online): Zero-invasion Gradle --init-script
+         + official Android Layoutlib / Paparazzi (`layoutlib_render.py`)
+         - Zero project code modification (all temporary files isolated in OS temp dir)
+  - Manual / incremental ADB capture: --adb-current, --adb-node <id>, --adb-watch <seconds>
 """
 
 from __future__ import annotations
@@ -62,7 +66,6 @@ def normalize_image_aspect_ratio(img_path: Path, aspect_ratio: str = "9:16") -> 
             if h > target_h:
                 out_im = im.crop((0, 0, w, target_h))
             else:
-                # Sample top-left pixel for clean letterbox background, fallback to dark slate
                 rgb = im.convert("RGBA")
                 bg_px = rgb.getpixel((0, 0))
                 if bg_px[3] < 200:
@@ -86,7 +89,6 @@ def find_android_cli() -> Optional[str]:
     ]
     for c in candidates:
         if c and Path(c).is_file():
-            # Skip legacy Android SDK cmdline-tools `android.exe` (does not have `studio` subcommand)
             if "cmdline-tools" in str(c).lower():
                 continue
             return str(c)
@@ -94,7 +96,6 @@ def find_android_cli() -> Optional[str]:
 
 
 def find_ready_studio_project(cli_exe: str, project_root: Path) -> Optional[str]:
-    """Query `android-cli studio check` and return matching READY project name if open."""
     try:
         proc = subprocess.run([cli_exe, "studio", "check"], capture_output=True, text=True, timeout=15)
         if proc.returncode != 0:
@@ -117,6 +118,37 @@ def normalize_token(text: str) -> str:
     s = re.sub(r"(Activity|Fragment|Screen|Page|Route|Dialog|BottomSheet|Preview|Snapshot|Test)$", "", text, flags=re.I)
     s = re.sub(r"[^a-z0-9]+", "", s.lower())
     return s or re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def pick_primary_layout(node: Dict[str, Any]) -> str:
+    """Choose the primary screen layout over list item / empty-state layouts."""
+    layouts = node.get("layouts") or []
+    if len(layouts) <= 1:
+        return layouts[0] if layouts else ""
+    stype = node.get("screenType", "")
+    norm_screen = normalize_token(node.get("name", ""))
+
+    def score(lname: str) -> int:
+        low = lname.lower()
+        sc = 0
+        if low.startswith(("item_", "rv_", "empty_", "layout_rv_", "view_", "include_", "header_", "footer_")) or "_item_" in low or low.endswith(("_item", "_empty")):
+            sc -= 80
+        if stype == "activity" and low.startswith(("activity_", "act_")):
+            sc += 50
+        elif stype == "fragment" and low.startswith(("fragment_", "frag_", "fg_")):
+            sc += 50
+        elif stype in ("dialog", "bottom_sheet") and low.startswith(("dialog_", "dg_", "bottom_sheet_", "sheet_", "bs_", "popup_")):
+            sc += 50
+        norm_l = re.sub(r"^(activity|act|fragment|frag|fg|dialog|dg|bottom_sheet|sheet|popup)_", "", low)
+        norm_l = re.sub(r"[^a-z0-9]+", "", norm_l)
+        if norm_l and norm_screen:
+            if norm_l == norm_screen:
+                sc += 60
+            elif norm_l in norm_screen or norm_screen in norm_l:
+                sc += 30
+        return sc
+
+    return max(layouts, key=score)
 
 
 def score_match(image_path: Path, node: Dict[str, Any]) -> int:
@@ -185,7 +217,6 @@ def find_repo_snapshots(project_root: Path, exclude_dir: Optional[Path] = None) 
             if p.suffix.lower() in IMAGE_EXTS:
                 found.append(p)
 
-    # Also check specific Gradle snapshot report outputs without walking build/intermediates
     for rel_pat in ("*/build/outputs/roborazzi", "*/build/reports/paparazzi", "build/outputs/roborazzi", "build/reports/paparazzi"):
         for cand in project_root.glob(rel_pat):
             if cand.is_dir():
@@ -267,7 +298,6 @@ def render_single_studio_preview(
         if proc.returncode == 0 and dest_png.exists() and dest_png.stat().st_size > 200:
             return True, "ok"
         combined = (proc.stdout + "\n" + proc.stderr).strip()
-        # If Android Studio reports available preview names in this file, retry once with the first one!
         avail_m = re.search(r"Previews in the file:\s*([^\n.]+)", combined)
         if avail_m:
             alts = [a.strip() for a in avail_m.group(1).split(",") if a.strip()]
@@ -363,122 +393,11 @@ def render_compose_previews(
     return rendered
 
 
-def pick_primary_layout(node: Dict[str, Any]) -> str:
-    """Choose the primary screen layout over list item / empty-state layouts."""
-    layouts = node.get("layouts") or []
-    if len(layouts) <= 1:
-        return layouts[0] if layouts else ""
-    stype = node.get("screenType", "")
-    norm_screen = normalize_token(node.get("name", ""))
-
-    def score(lname: str) -> int:
-        low = lname.lower()
-        sc = 0
-        # Penalize list item / empty / partial helper layouts heavily
-        if low.startswith(("item_", "rv_", "empty_", "layout_rv_", "view_", "include_", "header_", "footer_")) or "_item_" in low or low.endswith(("_item", "_empty")):
-            sc -= 80
-        # Reward prefix matching screen type
-        if stype == "activity" and low.startswith(("activity_", "act_")):
-            sc += 50
-        elif stype == "fragment" and low.startswith(("fragment_", "frag_", "fg_")):
-            sc += 50
-        elif stype in ("dialog", "bottom_sheet") and low.startswith(("dialog_", "dg_", "bottom_sheet_", "sheet_", "bs_", "popup_")):
-            sc += 50
-        # Reward name similarity with the screen class name
-        norm_l = re.sub(r"^(activity|act|fragment|frag|fg|dialog|dg|bottom_sheet|sheet|popup)_", "", low)
-        norm_l = re.sub(r"[^a-z0-9]+", "", norm_l)
-        if norm_l and norm_screen:
-            if norm_l == norm_screen:
-                sc += 60
-            elif norm_l in norm_screen or norm_screen in norm_l:
-                sc += 30
-        return sc
-
-    return max(layouts, key=score)
-
-
-def render_xml_layouts(
-    project_root: Path,
-    graph: Dict[str, Any],
-    graph_dir: Path,
-    out_dir: Path,
-    overwrite: bool = False,
-    aspect_ratio: str = "9:16",
-    include_unrouted: bool = False,
-) -> int:
-    """Render 9:16 visual wireframe previews for traditional XML View screens using render_xml_layout.py."""
-    try:
-        script_dir = Path(__file__).resolve().parent
-        if str(script_dir) not in sys.path:
-            sys.path.insert(0, str(script_dir))
-        from render_xml_layout import ResourceIndex, XmlCanvasRenderer
-    except Exception as exc:
-        print(f"WARN: XML layout renderer unavailable: {exc}", file=sys.stderr)
-        return 0
-
-    candidates = [
-        n
-        for n in graph["nodes"]
-        if n["kind"] == "screen"
-        and n.get("layouts")
-        and (overwrite or not n.get("screenshot"))
-        and (
-            include_unrouted
-            or n.get("hasRoute", True)
-            or bool(n.get("route"))
-            or n.get("screenType") in ("activity", "fragment", "dialog", "bottom_sheet")
-        )
-    ]
-    if not candidates:
-        return 0
-
-    print(f"Rendering XML layout previews for {len(candidates)} traditional View screens...")
-    res = ResourceIndex(project_root)
-    renderer = XmlCanvasRenderer(res)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    rendered = 0
-
-    for node in candidates:
-        dest_png = out_dir / f"{node['name']}.png"
-        layout_name = pick_primary_layout(node)
-        if not layout_name:
-            continue
-        if dest_png.exists() and dest_png.stat().st_size > 200 and not overwrite:
-            normalize_image_aspect_ratio(dest_png, aspect_ratio)
-            try:
-                rel = dest_png.resolve().relative_to(graph_dir.resolve()).as_posix()
-            except ValueError:
-                rel = dest_png.resolve().as_posix()
-            node["screenshot"] = rel
-            node["screenshotSource"] = "xml-layout"
-            rendered += 1
-            continue
-
-        try:
-            ok = renderer.render_layout(
-                layout_name=layout_name,
-                output_png=dest_png,
-                screen_type=node.get("screenType", "activity"),
-                screen_title=node.get("displayName") or node["name"],
-            )
-        except Exception as exc:
-            print(f"  [xml-skip] {node['name']} ({layout_name}.xml): {exc}", file=sys.stderr)
-            ok = False
-
-        if ok:
-            normalize_image_aspect_ratio(dest_png, aspect_ratio)
-            try:
-                rel = dest_png.resolve().relative_to(graph_dir.resolve()).as_posix()
-            except ValueError:
-                rel = dest_png.resolve().as_posix()
-            node["screenshot"] = rel
-            node["screenshotSource"] = "xml-layout"
-            rendered += 1
-            print(f"  [xml-preview] {node['name']} <- {layout_name}.xml")
-    return rendered
-
-
-def run_adb_capture(adb_exe: str, dest: Path, serial: Optional[str] = None) -> bool:
+def run_adb_single_capture(
+    adb_exe: str,
+    dest: Path,
+    serial: Optional[str] = None,
+) -> bool:
     cmd = [adb_exe]
     if serial:
         cmd += ["-s", serial]
@@ -526,18 +445,28 @@ def main() -> int:
     parser.add_argument("--out-dir", help="Directory to store collected screenshots (default: <graph_dir>/screenshots)")
     parser.add_argument("--auto-scan", action="store_true", help="Scan project for Roborazzi/Paparazzi/snapshot PNGs")
     parser.add_argument("--screenshots-dir", help="Import and fuzzy-match images from a custom folder")
-    parser.add_argument("--render-compose-previews", action="store_true", help="Render @Preview/@AppPreview via Android Studio CLI (also auto-renders XML layouts unless --no-xml-previews)")
-    parser.add_argument("--render-xml-layouts", action="store_true", help="Render 9:16 visual previews from res/layout/*.xml for traditional XML View screens")
-    parser.add_argument("--no-xml-previews", action="store_true", help="Disable automatic XML layout preview rendering")
-    parser.add_argument("--main-screens-only", action="store_true", help="Only render main screens (skip dialogs/sheets)")
-    parser.add_argument("--limit", type=int, default=0, help="Max previews to render in one run (0 = all)")
-    parser.add_argument("--adb-current", action="store_true", help="Capture current adb screen and match resumed Activity")
-    parser.add_argument("--adb-node", help="Capture current adb screen and bind to specific node id or name")
+    parser.add_argument("--render-compose-previews", action="store_true", help="Render Compose @Preview/@AppPreview via Android Studio CLI")
+    parser.add_argument("--capture-xml-auto", action="store_true", help="For XML View screens: use Option A (ADB real device/emulator) when online, else Option C (zero-invasion Gradle Layoutlib)")
+    parser.add_argument("--adb-crawl", action="store_true", help="Force Option A: real-device/emulator automatic crawl & capture via ADB")
+    parser.add_argument("--adb-watch", type=int, default=0, help="Option A watch mode: auto-capture every new Activity/Fragment for N seconds while user taps on device")
+    parser.add_argument("--render-xml-layoutlib", action="store_true", help="Force Option C: zero-invasion Gradle --init-script + Paparazzi Layoutlib XML rendering")
+    parser.add_argument("--no-xml-capture", action="store_true", help="Disable automatic XML View capture fallback")
+    parser.add_argument("--max-crawl-steps", type=int, default=24, help="Max UI click steps for Option A ADB crawl (default: 24)")
+    parser.add_argument("--max-direct-launches", type=int, default=25, help="Max direct am-start Activity launches for Option A (default: 25)")
+    parser.add_argument("--paparazzi-version", default="1.3.5", help="Paparazzi plugin version for Option C (default: 1.3.5)")
+    parser.add_argument("--main-screens-only", action="store_true", help="Only render Compose main screens (skip dialogs/sheets)")
+    parser.add_argument("--limit", type=int, default=0, help="Max Compose previews to render in one run (0 = all)")
+    parser.add_argument("--adb-current", action="store_true", help="Capture current ADB screen and match resumed Activity")
+    parser.add_argument("--adb-node", help="Capture current ADB screen and bind to specific node id or name")
     parser.add_argument("--serial", help="ADB device serial (optional)")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite already-bound screenshots")
-    parser.add_argument("--aspect-ratio", default="9:16", help="Normalize preview aspect ratio (default: 9:16 mobile portrait; use 'original' to disable)")
+    parser.add_argument("--aspect-ratio", default="9:16", help="Normalize preview aspect ratio (default: 9:16 mobile portrait; 'original' to disable)")
     parser.add_argument("--include-unrouted", action="store_true", help="Also render/bind unrouted screens")
     args = parser.parse_args()
+
+    script_dir = Path(__file__).resolve().parent
+    if str(script_dir) not in sys.path:
+        sys.path.insert(0, str(script_dir))
 
     project_root = Path(args.project_root).resolve()
     graph_path = Path(args.graph).resolve()
@@ -548,6 +477,7 @@ def main() -> int:
     graph = json.loads(graph_path.read_text(encoding="utf-8"))
     graph_dir = graph_path.parent
     out_dir = Path(args.out_dir).resolve() if args.out_dir else (graph_dir / "screenshots")
+    normalize_fn = lambda p: normalize_image_aspect_ratio(p, args.aspect_ratio)
     total_added = 0
 
     if args.screenshots_dir:
@@ -579,19 +509,83 @@ def main() -> int:
             include_unrouted=args.include_unrouted,
         )
 
-    if (args.render_xml_layouts or args.render_compose_previews) and not args.no_xml_previews:
-        total_added += render_xml_layouts(
+    # Traditional XML View / Live Device Capture: Option A (ADB real device/emulator) -> Option C (Zero-Invasion Layoutlib)
+    has_uncaptured_xml = any(
+        n["kind"] == "screen"
+        and n.get("uiStack") in ("xml", "hybrid")
+        and (args.overwrite or not n.get("screenshot"))
+        for n in graph["nodes"]
+    )
+
+    run_auto_xml = (args.capture_xml_auto or (args.render_compose_previews and has_uncaptured_xml)) and not args.no_xml_capture
+
+    if args.adb_watch > 0:
+        import adb_capture
+
+        total_added += adb_capture.run_adb_auto_capture(
             project_root=project_root,
             graph=graph,
             graph_dir=graph_dir,
             out_dir=out_dir,
+            normalize_fn=normalize_fn,
+            serial=args.serial,
             overwrite=args.overwrite,
-            aspect_ratio=args.aspect_ratio,
-            include_unrouted=args.include_unrouted,
+            watch_seconds=args.adb_watch,
+        )
+    elif args.adb_crawl or run_auto_xml:
+        import adb_capture
+
+        adb_exe = adb_capture.find_adb()
+        online_devices = adb_capture.list_online_devices(adb_exe) if adb_exe else []
+        if online_devices:
+            print(f"Detected online ADB device(s): {online_devices} -> using Option A (Real Device Capture)")
+            added_a = adb_capture.run_adb_auto_capture(
+                project_root=project_root,
+                graph=graph,
+                graph_dir=graph_dir,
+                out_dir=out_dir,
+                normalize_fn=normalize_fn,
+                serial=args.serial,
+                overwrite=args.overwrite,
+                max_crawl_steps=args.max_crawl_steps,
+                max_direct_launches=args.max_direct_launches,
+            )
+            total_added += added_a
+        elif run_auto_xml and not args.adb_crawl:
+            print("No online ADB device/emulator detected -> falling back to Option C (Zero-Invasion Gradle Layoutlib)")
+            import layoutlib_render
+
+            total_added += layoutlib_render.render_xml_via_layoutlib(
+                project_root=project_root,
+                graph=graph,
+                graph_dir=graph_dir,
+                out_dir=out_dir,
+                pick_layout_fn=pick_primary_layout,
+                normalize_fn=normalize_fn,
+                overwrite=args.overwrite,
+                paparazzi_version=args.paparazzi_version,
+            )
+        else:
+            print("INFO: --adb-crawl requested, but no online ADB device/emulator was found.")
+
+    if args.render_xml_layoutlib and not run_auto_xml:
+        import layoutlib_render
+
+        total_added += layoutlib_render.render_xml_via_layoutlib(
+            project_root=project_root,
+            graph=graph,
+            graph_dir=graph_dir,
+            out_dir=out_dir,
+            pick_layout_fn=pick_primary_layout,
+            normalize_fn=normalize_fn,
+            overwrite=args.overwrite,
+            paparazzi_version=args.paparazzi_version,
         )
 
     if args.adb_current or args.adb_node:
-        adb_exe = shutil.which("adb")
+        import adb_capture
+
+        adb_exe = adb_capture.find_adb()
         if not adb_exe:
             print("ERROR: adb not found on PATH", file=sys.stderr)
             return 1
@@ -616,7 +610,7 @@ def main() -> int:
                 return 2
 
         dest = out_dir / f"{target_node['name']}.png"
-        if run_adb_capture(adb_exe, dest, args.serial):
+        if run_adb_single_capture(adb_exe, dest, args.serial):
             normalize_image_aspect_ratio(dest, args.aspect_ratio)
             try:
                 rel = dest.resolve().relative_to(graph_dir.resolve()).as_posix()

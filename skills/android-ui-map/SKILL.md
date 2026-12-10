@@ -16,8 +16,9 @@ Generate a self-contained, offline-capable interactive HTML webpage showing an A
 
 Scripts live alongside this skill in `./scripts/`:
 - [scan_android.py](./scripts/scan_android.py) — Static analyzer (`Kotlin`, `Java`, `AndroidManifest.xml`, `res/navigation/*.xml`, `res/layout/*.xml`) -> `graph.json`
-- [capture_screens.py](./scripts/capture_screens.py) — Screenshot collector & renderer (Roborazzi/Paparazzi, custom folder, Compose `@Preview` via Android Studio, zero-compile XML layout preview rendering via `render_xml_layout.py`, live `adb`) -> updates `graph.json`
-- [render_xml_layout.py](./scripts/render_xml_layout.py) — Pure-Python 9:16 Android XML layout visual renderer (`res/layout/*.xml` + `strings/colors/dimens/drawables/mipmaps`)
+- [capture_screens.py](./scripts/capture_screens.py) — Unified screenshot collector & renderer (snapshots, Compose `@Preview` via Android Studio, traditional XML Option A real-device ADB / Option C zero-invasion Gradle Layoutlib) -> updates `graph.json`
+- [adb_capture.py](./scripts/adb_capture.py) — Option A: Real Android device / emulator automatic screen crawler & watch-mode capturer via ADB
+- [layoutlib_render.py](./scripts/layoutlib_render.py) — Option C: Zero-invasion Gradle `--init-script` + Paparazzi official Android Layoutlib XML renderer (leaves project git status clean)
 - [build_html.py](./scripts/build_html.py) — Standalone interactive HTML builder (zero CDN dependency, embeds screenshots as Base64 data URIs)
 
 Schema reference: [references/schema.md](./references/schema.md)
@@ -70,18 +71,22 @@ See [references/schema.md](./references/schema.md) for the exact JSON structure.
 
 Run screenshot acquisition in priority order from lowest friction to highest fidelity:
 
-1. **Auto-scan existing snapshots + render Compose `@Preview` / `@AppPreview` + render traditional XML layouts (RECOMMENDED DEFAULT)**:
+1. **Unified capture pipeline (RECOMMENDED DEFAULT)**:
    ```bash
    python "<SKILL_DIR>/scripts/capture_screens.py" "<PROJECT_ROOT>" \
      --graph "<PROJECT_ROOT>/ui-map/graph.json" \
      --out-dir "<PROJECT_ROOT>/ui-map/screenshots" \
      --auto-scan \
      --render-compose-previews \
-     --render-xml-layouts \
+     --capture-xml-auto \
      --aspect-ratio 9:16
    ```
    - Renders/binds screenshots for **routed screens + all Dialogs & BottomSheets** by default (excludes unrouted local sub-components; pass `--include-unrouted` to override).
-   - `--render-xml-layouts` (also auto-enabled with `--render-compose-previews` unless `--no-xml-previews` is passed) uses pure-Python [render_xml_layout.py](./scripts/render_xml_layout.py) to render 9:16 high-fidelity visual previews directly from `res/layout/*.xml` + `strings.xml` + `colors.xml` + `@drawable`/`@mipmap` assets with zero Gradle build or device required, automatically selecting each screen's primary layout over `item_*` layouts.
+   - **Jetpack Compose**: `--render-compose-previews` detects `android-cli` and connects to the running Android Studio instance (`android-cli studio check`) to render every `@Preview` / custom MultiPreview (e.g., `@AppPreview`).
+   - **Traditional XML View (`--capture-xml-auto`)**:
+     - **Option A (Primary, when an ADB device or emulator is online)**: Runs [adb_capture.py](./scripts/adb_capture.py) to launch the installed app, explore bottom tabs and safe UI buttons via `uiautomator`, direct-launch exported Activities, inspect foreground Activity + visible Fragments via `dumpsys activity`, and capture 100% real-device 9:16 PNGs with zero code changes.
+     - **Option C (Fallback, when NO ADB device/emulator is online)**: Runs [layoutlib_render.py](./scripts/layoutlib_render.py) via an external temporary Gradle `--init-script` + Paparazzi (official Android Layoutlib) to batch-inflate `res/layout/*.xml` into PNGs without touching any file in the user's repository.
+   - **Incremental manual walkthrough (optional)**: For login-gated or deep screens, run `--adb-watch 60` so the user can tap through screens on the device while the script automatically snaps and binds each new Activity/Fragment in real time.
    - `--aspect-ratio 9:16` (default) normalizes every preview image to exact **9:16 portrait (16:9 vertical phone screen ratio)** — top-cropping tall scrollable previews to the first-screen viewport and cleanly framing shorter dialogs (pass `--aspect-ratio original` to disable).
    - `--auto-scan` finds and fuzzy-matches PNGs from Roborazzi, Paparazzi, snapshot folders, or `--screenshots-dir <path>` while skipping Gradle `build/` intermediates and `ui-map/`.
    - `--render-compose-previews` automatically detects `android-cli` (`~/.android/bin/android-cli.exe` or `PATH`) and connects to the running Android Studio instance (`android-cli studio check`) to render every `@Preview` / custom MultiPreview (such as `@AppPreview`) directly to crisp PNGs. Already-rendered screenshots in `--out-dir` are reused as cache unless `--overwrite` is passed.

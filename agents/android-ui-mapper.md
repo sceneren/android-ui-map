@@ -22,11 +22,13 @@ description: >-
    - 补齐自定义 Router、DeepLink、底部导航 Tab 等动态跳转；
    - 确认无未路由的局部组件混入；
    - 为每个界面节点补写简洁准确的中文业务说明 (`summary`) 与跳转触发说明 (`label`)。
-4. **界面预览采集与 9:16（手机 16:9 竖屏）比例标准化**：调用 `capture_screens.py --auto-scan --render-compose-previews --render-xml-layouts --aspect-ratio 9:16`：
+4. **界面预览采集与 9:16（手机 16:9 竖屏）比例标准化**：调用 `capture_screens.py --auto-scan --render-compose-previews --capture-xml-auto --aspect-ratio 9:16`：
    - 为所有有路由界面以及全部弹窗（Dialog）/ 底部弹窗（BottomSheet）采集或渲染预览图；
-   - **Compose 项目**：优先通过本机 Android Studio（`android-cli studio render-compose-preview`）批量渲染 `@Preview` / `@AppPreview`；
-   - **传统 XML View / 混合项目**：自动通过纯 Python 零编译的 `render_xml_layout.py` 解析 `res/layout/*.xml` + `strings.xml`/`colors.xml`/`drawable`/`mipmap` 直接渲染 9:16 高保真视觉预览图（自动优选主布局，避免误选 `item_*` 列表项）；
-   - 同时支持 `--auto-scan` 匹配已有 Roborazzi/Paparazzi 快照、`--screenshots-dir` 匹配本地截图目录、以及 `--adb-current` / `--adb-node` 实时抓图；
+   - **Compose 项目**：通过本机 Android Studio（`android-cli studio render-compose-preview`）批量渲染 `@Preview` / `@AppPreview`；
+   - **传统 XML View / 混合项目**（零改动项目源码）：
+     - **优先方案 A（真机/模拟器在线时）**：自动调用 `adb_capture.py` 通过 `adb` 探索底部 Tab、安全入口按钮与可启动 Activity，自动识别前台 Activity 和可见 Fragment，截取 **100% 真机一致的 9:16 画面**（深层/登录态页面还支持 `--adb-watch <秒>` 边点边录或 `--adb-current` 增量补抓）；
+     - **兜底方案 C（无真机/模拟器在线时）**：自动调用 `layoutlib_render.py`，通过外部临时 **Gradle `--init-script` + Paparazzi 官方 Layoutlib** 批量渲染 `res/layout/*.xml`，跑完自动清理临时目录，不修改项目任何文件；
+   - 同时支持 `--auto-scan` 匹配已有 Roborazzi/Paparazzi 快照与 `--screenshots-dir` 导入本地截图目录；
    - 所有预览图自动按 **9:16（竖屏 16:9 手机比例）** 标准化裁剪/适配（超长页顶部裁切首屏，弹窗/短图居中留边），避免画面变形或比例失调。
 5. **生成高清晰度独立离线交互网页**：调用 `build_html.py --aspect-ratio 9:16`（**不要自行编造 `--title` 应用名**，默认直接读取 `scan_android.py` 从 `AndroidManifest.xml` `android:label` → `strings.xml` 解析出的真实 `project.appName`）生成零外部 CDN 依赖、内嵌 WebP 高清预览图的单文件 `<项目根目录>/ui-map/android-ui-map.html`：
    - 卡片预览区严格采用 **9:16 竖屏比例（225×400）** + 悬停放大灯箱；
