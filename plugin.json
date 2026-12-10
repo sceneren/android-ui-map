@@ -1,0 +1,29 @@
+{
+  "name": "android-ui-map",
+  "displayName": "Android UI & Class Map",
+  "version": "1.2.1",
+  "description": "Analyze Android projects (Jetpack Compose, XML View, or hybrid), capture or match real UI screenshots, map screen navigation flows and class dependencies, and export a standalone interactive HTML visual map.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "sceneren",
+    "url": "https://github.com/sceneren"
+  },
+  "homepage": "https://github.com/sceneren/android-ui-map",
+  "repository": "https://github.com/sceneren/android-ui-map",
+  "license": "MIT",
+  "keywords": [
+    "android",
+    "compose",
+    "xml",
+    "ui-map",
+    "navigation-graph",
+    "class-dependency",
+    "architecture",
+    "html"
+  ],
+  "suggestedPrompts": [
+    "分析当前 Android 项目的界面跳转和类关联，生成带截图的交互式 HTML 关联图网页",
+    "扫描指定路径的 Android 项目，生成 Compose 与传统 View 的界面地图和 ViewModel/Repository 依赖图",
+    "结合当前连接的模拟器抓取页面截图，更新 Android 界面关联图网页"
+  ]
+}
