@@ -12,7 +12,7 @@ A custom Antigravity plugin (and standalone Python toolkit) that analyzes Androi
   - **Jetpack Compose**：自动发现 `@Preview` 及自定义多预览注解（如 `@AppPreview`），通过 `android-cli studio render-compose-preview` 连接运行中的 Android Studio 批量渲染高清 Compose 预览图
   - **传统 XML View（方案 A 优先 → 方案 C 无侵入兜底）**：
     - **方案 A（真机/模拟器在线时自动优先）**：`adb_capture.py` 通过 `adb` 自动拉起已安装应用，结合 `uiautomator` 安全探索底部 Tab 与入口按钮，并通过 `dumpsys activity` 精确识别前台 Activity 与可见 Fragment，截取 **100% 真机还原的 9:16 画面**（支持 `--adb-watch <秒>` 边点边录深层页面）
-    - **方案 C（无真机/模拟器时自动兜底）**：`layoutlib_render.py` 通过外部临时 **Gradle `--init-script` + Paparazzi 官方 Layoutlib** 批量渲染 `res/layout/*.xml`，跑完自动清理临时文件，**完全不修改目标项目代码**
+    - **方案 C（无真机或补齐深层未触达页面时自动兜底）**：`layoutlib_render.py` 通过外部临时 **Gradle `--init-script` + Robolectric 原生 Skia 图形引擎（`@GraphicsMode(NATIVE)`）** 批量渲染 `res/layout/*.xml`，同时支持 `:app`（`com.android.application`）与 `com.android.library` 模块，还原度与 Android Studio 预览一致，跑完自动清理临时文件，**完全不修改目标项目代码**
   - 同时支持 `--auto-scan` 匹配 Roborazzi / Paparazzi 快照、`--screenshots-dir` 导入本地截图目录、以及 `--adb-current` / `--adb-node` 单页补抓
   - 所有预览图默认按 **9:16（手机 16:9 竖屏）** 标准化裁剪/适配，并压缩为内嵌 WebP，单文件体积小且清晰锐利
 - **聚焦真实页面与弹窗，不混入局部子组件**
@@ -97,7 +97,7 @@ android-ui-map/
         ├── scan_android.py                     # 静态代码与路由/类依赖扫描器
         ├── capture_screens.py                  # 预览采集统一调度入口
         ├── adb_capture.py                      # 方案 A：ADB 真机/模拟器自动抓图与边点边录
-        ├── layoutlib_render.py                 # 方案 C：零侵入 Gradle Init Script + Paparazzi Layoutlib 渲染器
+        ├── layoutlib_render.py                 # 方案 C：零侵入 Gradle Init Script + Robolectric 原生 Skia XML 渲染器
         └── build_html.py                       # 零 CDN 单文件交互式 HTML 生成器
 ```
 

@@ -1,7 +1,7 @@
 {
   "name": "android-ui-map",
   "displayName": "Android UI & Class Map",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Analyze Android projects (Jetpack Compose, XML View, or hybrid), capture or match real UI screenshots, map screen navigation flows and class dependencies, and export a standalone interactive HTML visual map.",
   "logo": "assets/logo.svg",
   "author": {

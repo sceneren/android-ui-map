@@ -8,9 +8,10 @@ Preview strategy:
   - Traditional XML View (--capture-xml-auto, or auto-triggered with --render-compose-previews):
       1. Option A (Primary): Online ADB real device / emulator automatic capture (`adb_capture.py`)
          - 100% real-device fidelity, zero code modification
-      2. Option C (Fallback when no device/emulator online): Zero-invasion Gradle --init-script
-         + official Android Layoutlib / Paparazzi (`layoutlib_render.py`)
-         - Zero project code modification (all temporary files isolated in OS temp dir)
+      2. Option C (Fallback / Gap-Filler): Zero-invasion Gradle --init-script
+         + Robolectric Native Graphics (`@GraphicsMode(NATIVE)`, `layoutlib_render.py`)
+         - Works on BOTH `com.android.application` (`:app`) and `com.android.library` modules
+         - Pixel-identical to Android Studio XML preview with ZERO project code modifications
   - Manual / incremental ADB capture: --adb-current, --adb-node <id>, --adb-watch <seconds>
 """
 
@@ -446,14 +447,14 @@ def main() -> int:
     parser.add_argument("--auto-scan", action="store_true", help="Scan project for Roborazzi/Paparazzi/snapshot PNGs")
     parser.add_argument("--screenshots-dir", help="Import and fuzzy-match images from a custom folder")
     parser.add_argument("--render-compose-previews", action="store_true", help="Render Compose @Preview/@AppPreview via Android Studio CLI")
-    parser.add_argument("--capture-xml-auto", action="store_true", help="For XML View screens: use Option A (ADB real device/emulator) when online, else Option C (zero-invasion Gradle Layoutlib)")
+    parser.add_argument("--capture-xml-auto", action="store_true", help="For XML View screens: use Option A (ADB real device/emulator) first when online, then Option C (zero-invasion Robolectric Native Graphics) for remaining/offline XML screens")
     parser.add_argument("--adb-crawl", action="store_true", help="Force Option A: real-device/emulator automatic crawl & capture via ADB")
     parser.add_argument("--adb-watch", type=int, default=0, help="Option A watch mode: auto-capture every new Activity/Fragment for N seconds while user taps on device")
-    parser.add_argument("--render-xml-layoutlib", action="store_true", help="Force Option C: zero-invasion Gradle --init-script + Paparazzi Layoutlib XML rendering")
+    parser.add_argument("--render-xml-layoutlib", action="store_true", help="Force Option C: zero-invasion Gradle --init-script + Robolectric Native Graphics XML rendering")
     parser.add_argument("--no-xml-capture", action="store_true", help="Disable automatic XML View capture fallback")
     parser.add_argument("--max-crawl-steps", type=int, default=24, help="Max UI click steps for Option A ADB crawl (default: 24)")
     parser.add_argument("--max-direct-launches", type=int, default=25, help="Max direct am-start Activity launches for Option A (default: 25)")
-    parser.add_argument("--paparazzi-version", default="1.3.5", help="Paparazzi plugin version for Option C (default: 1.3.5)")
+    parser.add_argument("--robolectric-version", default="4.14.1", help="Robolectric version for Option C Native Graphics (default: 4.14.1)")
     parser.add_argument("--main-screens-only", action="store_true", help="Only render Compose main screens (skip dialogs/sheets)")
     parser.add_argument("--limit", type=int, default=0, help="Max Compose previews to render in one run (0 = all)")
     parser.add_argument("--adb-current", action="store_true", help="Capture current ADB screen and match resumed Activity")
@@ -551,8 +552,19 @@ def main() -> int:
                 max_direct_launches=args.max_direct_launches,
             )
             total_added += added_a
-        elif run_auto_xml and not args.adb_crawl:
-            print("No online ADB device/emulator detected -> falling back to Option C (Zero-Invasion Gradle Layoutlib)")
+
+        # Check if uncaptured XML screens still remain (either no device online, or deep pages Option A couldn't reach)
+        still_missing_xml = any(
+            n["kind"] == "screen"
+            and n.get("layouts")
+            and not n.get("screenshot")
+            for n in graph["nodes"]
+        )
+        if run_auto_xml and not args.adb_crawl and still_missing_xml:
+            if not online_devices:
+                print("No online ADB device/emulator detected -> falling back to Option C (Zero-Invasion Robolectric Native Graphics)")
+            else:
+                print("Filling remaining uncaptured XML screens via Option C (Zero-Invasion Robolectric Native Graphics)")
             import layoutlib_render
 
             total_added += layoutlib_render.render_xml_via_layoutlib(
@@ -562,10 +574,10 @@ def main() -> int:
                 out_dir=out_dir,
                 pick_layout_fn=pick_primary_layout,
                 normalize_fn=normalize_fn,
-                overwrite=args.overwrite,
-                paparazzi_version=args.paparazzi_version,
+                overwrite=False,
+                robolectric_version=args.robolectric_version,
             )
-        else:
+        elif not online_devices and args.adb_crawl:
             print("INFO: --adb-crawl requested, but no online ADB device/emulator was found.")
 
     if args.render_xml_layoutlib and not run_auto_xml:
@@ -579,7 +591,7 @@ def main() -> int:
             pick_layout_fn=pick_primary_layout,
             normalize_fn=normalize_fn,
             overwrite=args.overwrite,
-            paparazzi_version=args.paparazzi_version,
+            robolectric_version=args.robolectric_version,
         )
 
     if args.adb_current or args.adb_node:

@@ -27,7 +27,7 @@ description: >-
    - **Compose 项目**：通过本机 Android Studio（`android-cli studio render-compose-preview`）批量渲染 `@Preview` / `@AppPreview`；
    - **传统 XML View / 混合项目**（零改动项目源码）：
      - **优先方案 A（真机/模拟器在线时）**：自动调用 `adb_capture.py` 通过 `adb` 探索底部 Tab、安全入口按钮与可启动 Activity，自动识别前台 Activity 和可见 Fragment，截取 **100% 真机一致的 9:16 画面**（深层/登录态页面还支持 `--adb-watch <秒>` 边点边录或 `--adb-current` 增量补抓）；
-     - **兜底方案 C（无真机/模拟器在线时）**：自动调用 `layoutlib_render.py`，通过外部临时 **Gradle `--init-script` + Paparazzi 官方 Layoutlib** 批量渲染 `res/layout/*.xml`，跑完自动清理临时目录，不修改项目任何文件；
+     - **兜底与补全方案 C（无设备或存在深层未抓到页面时）**：自动调用 `layoutlib_render.py`，通过外部临时 **Gradle `--init-script` + Robolectric 原生 Skia 图形引擎（`@GraphicsMode(NATIVE)`）** 批量渲染 `res/layout/*.xml`（原生支持 `:app` 与 library 模块，还原度与 Android Studio 预览一致），跑完自动清理临时目录，不修改项目任何文件；
    - 同时支持 `--auto-scan` 匹配已有 Roborazzi/Paparazzi 快照与 `--screenshots-dir` 导入本地截图目录；
    - 所有预览图自动按 **9:16（竖屏 16:9 手机比例）** 标准化裁剪/适配（超长页顶部裁切首屏，弹窗/短图居中留边），避免画面变形或比例失调。
 5. **生成高清晰度独立离线交互网页**：调用 `build_html.py --aspect-ratio 9:16`（**不要自行编造 `--title` 应用名**，默认直接读取 `scan_android.py` 从 `AndroidManifest.xml` `android:label` → `strings.xml` 解析出的真实 `project.appName`）生成零外部 CDN 依赖、内嵌 WebP 高清预览图的单文件 `<项目根目录>/ui-map/android-ui-map.html`：
